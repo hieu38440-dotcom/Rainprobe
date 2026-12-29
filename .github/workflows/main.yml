@@ -1,0 +1,20 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dylib
+        run: |
+          xcrun -sdk iphoneos metal -c Overlay.metal -o /tmp/overlay.air
+          xxd -i Overlay.metal > overlay_src.h
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 \
+            -dynamiclib -fobjc-arc -framework Foundation -framework Metal \
+            -framework UIKit -framework QuartzCore \
+            -install_name @rpath/RainFinder.dylib RainFinder.m -o RainFinder.dylib
+          codesign -f -s - RainFinder.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RainFinder
+          path: RainFinder.dylib
