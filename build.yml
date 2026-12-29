@@ -1,0 +1,19 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dylib
+        run: |
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 \
+            -dynamiclib -fobjc-arc -framework Foundation -framework Metal \
+            -install_name @rpath/RainProbe.dylib RainProbe.m -o RainProbe.dylib
+          codesign -f -s - RainProbe.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RainProbe
+          path: RainProbe.dylib
+      - name: Kiem tra shader giot nuoc
+        run: xcrun -sdk iphoneos metal -c VehicleRaindrops.metal -o /tmp/rain.air
