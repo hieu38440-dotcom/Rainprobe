@@ -25,6 +25,15 @@ static uint32_t gZW = 0;
 static double gStart;
 static char kInfo, kCur;
 static __thread int gDepth;
+static NSString *gErr;
+
+// Ghi tung buoc vao Documents/rainfinder.txt
+static void RLog(NSString *m) {
+    NSString *p = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject
+                   stringByAppendingPathComponent:@"rainfinder.txt"];
+    NSString *old = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    [[old stringByAppendingFormat:@"%@ %@\n", [NSDate date], m] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 
 static char kHash;
 
@@ -136,14 +145,14 @@ static void Draw(id<MTLRenderCommandEncoder> enc, void (^orig)(void)) {
 @end
 @implementation RainPanel
 - (instancetype)init {
-    self = [super initWithFrame:CGRectMake(60, 40, 330, 84)];
+    self = [super initWithFrame:CGRectMake(90, 110, 56, 56)];
     self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
     self.index = -1;
     self.label = [[UILabel alloc] initWithFrame:CGRectMake(6, 2, 318, 36)];
     self.label.textColor = UIColor.whiteColor;
     self.label.font = [UIFont systemFontOfSize:12];
     self.label.numberOfLines = 2;
-    self.label.text = @"Dung canh xe roi bam >";
+    self.label.text = gErr ?: @"Dung canh xe, bam Quet roi bam >";
     [self addSubview:self.label];
     NSArray *titles = @[@"<", @">", @"Co", @"UV", @"Tat", @"Quet"];
     for (NSUInteger n = 0; n < titles.count; n++) {
@@ -154,8 +163,28 @@ static void Draw(id<MTLRenderCommandEncoder> enc, void (^orig)(void)) {
         [b addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:b];
     }
+    // Thu gon thanh nut tron, cham de mo bang
+    for (UIView *v in self.subviews) v.hidden = YES;
+    self.layer.cornerRadius = 28;
+    self.clipsToBounds = YES;
+    UIButton *m = [UIButton buttonWithType:UIButtonTypeSystem];
+    m.frame = CGRectMake(0, 0, 56, 56);
+    m.tag = 99;
+    [m setTitle:@"MƯA" forState:UIControlStateNormal];
+    [m addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:m];
     [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
     return self;
+}
+- (void)toggle:(UIButton *)m {
+    BOOL open = self.bounds.size.width < 100;
+    CGRect f = self.frame;
+    f.size = open ? CGSizeMake(330, 126) : CGSizeMake(56, 56);
+    self.frame = f;
+    for (UIView *v in self.subviews) v.hidden = !open && v != m;
+    m.frame = open ? CGRectMake(0, 84, 330, 42) : CGRectMake(0, 0, 56, 56);
+    [m setTitle:open ? @"Thu gọn" : @"MƯA" forState:UIControlStateNormal];
+    self.layer.cornerRadius = open ? 10 : 28;
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:self.superview];
@@ -184,13 +213,22 @@ static void Draw(id<MTLRenderCommandEncoder> enc, void (^orig)(void)) {
 }
 @end
 
+// Cu 2 giay lai dua bang nut len tren cung cua cua so dang hien
 static void ShowPanel(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    static RainPanel *panel;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIWindow *win = nil;
-        for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-            if ([s isKindOfClass:UIWindowScene.class])
-                for (UIWindow *w in ((UIWindowScene *)s).windows) if (!win || w.isKeyWindow) win = w;
-        if (win) [win addSubview:[RainPanel new]]; else ShowPanel();
+        for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+            if ([sc isKindOfClass:UIWindowScene.class])
+                for (UIWindow *w in ((UIWindowScene *)sc).windows)
+                    if (!w.hidden && (!win || w.windowLevel >= win.windowLevel)) win = w;
+        if (!win) win = UIApplication.sharedApplication.windows.lastObject;
+        if (win) {
+            if (!panel) { panel = [RainPanel new]; panel.layer.zPosition = 100000; RLog(@"da tao bang nut"); }
+            if (panel.superview != win) { [win addSubview:panel]; RLog([@"gan vao " stringByAppendingString:NSStringFromClass(win.class)]); }
+            [win bringSubviewToFront:panel];
+        }
+        ShowPanel();
     });
 }
 
@@ -239,18 +277,20 @@ static void HookEncoder(void) {
 
 __attribute__((constructor)) static void RainFinderInit(void) {
     @autoreleasepool {
-        gDev = MTLCreateSystemDefaultDevice();
-        if (!gDev) return;
+        RLog(@"dylib da nap");
         gDrawn = [NSMutableArray array];
         gStart = CACurrentMediaTime();
         NSUserDefaults *u = NSUserDefaults.standardUserDefaults;
         gSel = [u stringForKey:@"rainKey"];
         if ([u floatForKey:@"rainTiling"] > 0) gTiling = [u floatForKey:@"rainTiling"];
         gZW = (uint32_t)[u integerForKey:@"rainZW"];
+        ShowPanel();
+        gDev = MTLCreateSystemDefaultDevice();
+        if (!gDev) { gErr = @"Khong co Metal"; RLog(gErr); return; }
         NSString *src = [[NSString alloc] initWithBytes:Overlay_metal length:Overlay_metal_len encoding:NSUTF8StringEncoding];
         NSError *err = nil;
         gRain = [gDev newLibraryWithSource:src options:nil error:&err];
-        if (!gRain) { NSLog(@"RainFinder: %@", err); return; }
+        if (!gRain) { gErr = @"Loi shader, xem rainfinder.txt"; RLog(err.description); return; }
 
         Class cls = object_getClass(gDev);
         SEL s1 = @selector(newRenderPipelineStateWithDescriptor:error:);
@@ -287,6 +327,6 @@ __attribute__((constructor)) static void RainFinderInit(void) {
             };
         });
         HookEncoder();
-        ShowPanel();
+        RLog(@"da moc xong");
     }
 }
